@@ -3,20 +3,24 @@ export const SAVE_VERSION = 1;
 export const PRESTIGE_THRESHOLD = 1_000_000;
 export const DYNASTY_THRESHOLD = 25;
 export const OFFLINE_LIMIT = 8 * 60 * 60;
+export const BUSINESS_UPGRADE_MULTIPLIER = 1.25;
+export const DEAL_COOLDOWN = 1;
+export const MAX_PRESTIGE_GAIN = 5;
+export const MAX_DYNASTY_GAIN = 3;
 
 export const BUSINESSES = [
-  { id: 'coffee', name: 'Coffee Cart', description: 'Big dreams. Small-batch coffee.', baseCost: 120, baseIncome: 4, icon: 'coffee', color: '#eebc76' },
-  { id: 'store', name: 'Corner Store', description: 'Become the neighborhood favorite.', baseCost: 1250, baseIncome: 32, icon: 'store', color: '#a8c596' },
-  { id: 'delivery', name: 'Delivery Fleet', description: 'Keep the city moving.', baseCost: 9000, baseIncome: 180, icon: 'truck', color: '#91b9df' },
-  { id: 'factory', name: 'Smart Factory', description: 'Make ambition a production line.', baseCost: 80000, baseIncome: 1400, icon: 'factory', color: '#c1a0d8' },
-  { id: 'cloud', name: 'Cloud Network', description: 'Build the infrastructure of tomorrow.', baseCost: 650000, baseIncome: 9000, icon: 'server', color: '#78c5bb' },
-  { id: 'space', name: 'Orbital Ventures', description: 'Your next market is out of this world.', baseCost: 6000000, baseIncome: 72000, icon: 'rocket', color: '#df9a9a' },
+  { id: 'coffee', name: 'Coffee Cart', description: 'Big dreams. Small-batch coffee.', baseCost: 240, baseIncome: 4, icon: 'coffee', color: '#eebc76' },
+  { id: 'store', name: 'Corner Store', description: 'Become the neighborhood favorite.', baseCost: 2500, baseIncome: 32, icon: 'store', color: '#a8c596' },
+  { id: 'delivery', name: 'Delivery Fleet', description: 'Keep the city moving.', baseCost: 18000, baseIncome: 180, icon: 'truck', color: '#91b9df' },
+  { id: 'factory', name: 'Smart Factory', description: 'Make ambition a production line.', baseCost: 160000, baseIncome: 1400, icon: 'factory', color: '#c1a0d8' },
+  { id: 'cloud', name: 'Cloud Network', description: 'Build the infrastructure of tomorrow.', baseCost: 1300000, baseIncome: 9000, icon: 'server', color: '#78c5bb' },
+  { id: 'space', name: 'Orbital Ventures', description: 'Your next market is out of this world.', baseCost: 12000000, baseIncome: 72000, icon: 'rocket', color: '#df9a9a' },
 ];
 export const PROPERTIES = [
-  { id: 'townhouse', name: 'Garden Townhouse', description: 'A quiet address with dependable rent.', baseCost: 6000, baseIncome: 90, icon: 'home', color: '#afc79a' },
-  { id: 'apartments', name: 'City Apartments', description: 'Turn a city block into steady cash flow.', baseCost: 65000, baseIncome: 750, icon: 'building', color: '#a7b9db' },
-  { id: 'hotel', name: 'Grand Hotel', description: 'Five-star stays. First-class returns.', baseCost: 600000, baseIncome: 6500, icon: 'hotel', color: '#d9b780' },
-  { id: 'tower', name: 'Foundry Tower', description: 'Put your name on the skyline.', baseCost: 5000000, baseIncome: 48000, icon: 'tower', color: '#a5c9c4' },
+  { id: 'townhouse', name: 'Garden Townhouse', description: 'A quiet address with dependable rent.', baseCost: 12000, baseIncome: 90, icon: 'home', color: '#afc79a' },
+  { id: 'apartments', name: 'City Apartments', description: 'Turn a city block into steady cash flow.', baseCost: 130000, baseIncome: 750, icon: 'building', color: '#a7b9db' },
+  { id: 'hotel', name: 'Grand Hotel', description: 'Five-star stays. First-class returns.', baseCost: 1200000, baseIncome: 6500, icon: 'hotel', color: '#d9b780' },
+  { id: 'tower', name: 'Foundry Tower', description: 'Put your name on the skyline.', baseCost: 10000000, baseIncome: 48000, icon: 'tower', color: '#a5c9c4' },
 ];
 export const STOCKS = [
   { id: 'nova', symbol: 'NOVA', name: 'Nova Technologies', description: 'Software & artificial intelligence', basePrice: 128, volatility: 0.055, color: '#91adf4' },
@@ -49,7 +53,7 @@ const catalogItem = (catalog, id) => catalog.find(item => item.id === id);
 export function createGame(now = Date.now()) {
   const state = {
     version: SAVE_VERSION, cash: 2500, lifetimeEarned: 0, runEarned: 0, totalClicks: 0,
-    elapsed: 0, tickAccumulator: 0, marketTicks: 0, lastSaved: goodNumber(now, Date.now()),
+    elapsed: 0, tickAccumulator: 0, marketTicks: 0, dealCooldown: 0, lastSaved: goodNumber(now, Date.now()),
     businesses: Object.fromEntries(BUSINESSES.map(item => [item.id, { owned: item.id === 'coffee' ? 1 : 0, level: 1 }])),
     properties: Object.fromEntries(PROPERTIES.map(item => [item.id, { owned: 0 }])),
     market: Object.fromEntries(STOCKS.map(item => [item.id, { price: item.basePrice, previousPrice: item.basePrice, buyCycle: null, history: Array.from({ length: 30 }, (_, i) => item.basePrice * (1 + Math.sin(i * .65 + item.basePrice) * .025)) }])),
@@ -70,6 +74,7 @@ export function hydrateGame(raw, now = Date.now()) {
   state.totalPrestigePoints = Math.max(state.totalPrestigePoints, state.prestigePoints);
   state.lifetimeEarned = Math.max(state.lifetimeEarned, state.runEarned);
   state.tickAccumulator = goodNumber(source.tickAccumulator, 0, 4.999999);
+  state.dealCooldown = goodNumber(source.dealCooldown, 0, DEAL_COOLDOWN);
   state.lastSaved = Math.min(state.lastSaved, goodNumber(now, Date.now()));
   for (const item of BUSINESSES) {
     const saved = record(record(source.businesses)[item.id]);
@@ -108,10 +113,11 @@ function upgradeMultiplier(state, type) {
   return UPGRADES.filter(item => state.upgrades.includes(item.id) && (item.type === type || item.type === 'all')).reduce((result, item) => result * item.multiplier, 1);
 }
 
-export function totalMultiplier(state) { return (1 + state.prestigePoints * .25) * (1 + state.dynastyPoints); }
+// Logarithmic bonuses keep old windfalls and repeated resets from compounding unchecked.
+export function totalMultiplier(state) { return (1 + .2 * Math.log2(1 + state.prestigePoints)) * (1 + Math.log2(1 + state.dynastyPoints)); }
 export function businessIncome(state, id) {
   const item = catalogItem(BUSINESSES, id), owned = state.businesses[id];
-  return item && owned ? cap(item.baseIncome * owned.owned * 2 ** (owned.level - 1) * totalMultiplier(state) * upgradeMultiplier(state, 'business')) : 0;
+  return item && owned ? cap(item.baseIncome * owned.owned * BUSINESS_UPGRADE_MULTIPLIER ** (owned.level - 1) * totalMultiplier(state) * upgradeMultiplier(state, 'business')) : 0;
 }
 export function propertyIncome(state, id) {
   const item = catalogItem(PROPERTIES, id);
@@ -125,9 +131,12 @@ export function incomePerSecond(state) {
 }
 
 function seriesCost(base, start, quantity, ratio = grow) { return cap(base * ratio ** start * (ratio ** quantity - 1) / (ratio - 1)); }
+// A new location pays for the upgrades it inherits. Buying before or after an
+// upgrade therefore costs the same; cheap single-location upgrades cannot be spread for free.
+function inheritedUpgradeCost(item, level) { return item.baseCost * 6 * (2 ** (level - 1) - 1); }
 export function businessCost(state, id, quantity = 1) {
   const item = catalogItem(BUSINESSES, id);
-  return item && quantityValid(quantity) ? seriesCost(item.baseCost, state.businesses[id].owned, quantity) : Infinity;
+  return item && quantityValid(quantity) ? cap(seriesCost(item.baseCost, state.businesses[id].owned, quantity) + quantity * inheritedUpgradeCost(item, state.businesses[id].level)) : Infinity;
 }
 export function propertyCost(state, id) {
   const item = catalogItem(PROPERTIES, id);
@@ -135,11 +144,11 @@ export function propertyCost(state, id) {
 }
 export function businessUpgradeCost(state, id) {
   const item = catalogItem(BUSINESSES, id);
-  return item ? cap(item.baseCost * 3 * 3.2 ** (state.businesses[id].level - 1)) : Infinity;
+  return item ? cap(item.baseCost * 6 * Math.max(1, state.businesses[id].owned) * 2 ** (state.businesses[id].level - 1)) : Infinity;
 }
 export function netWorth(state) {
   let worth = state.cash;
-  for (const item of BUSINESSES) worth += seriesCost(item.baseCost, 0, state.businesses[item.id].owned);
+  for (const item of BUSINESSES) worth += seriesCost(item.baseCost, 0, state.businesses[item.id].owned) + state.businesses[item.id].owned * inheritedUpgradeCost(item, state.businesses[item.id].level);
   for (const item of PROPERTIES) worth += seriesCost(item.baseCost, 0, state.properties[item.id].owned, 1.28);
   for (const item of STOCKS) worth += state.holdings[item.id].shares * state.market[item.id].price;
   return cap(worth);
@@ -184,7 +193,7 @@ export function upgradeBusiness(state, id) {
   if (state.cash < cost) return failure('You need more cash for this upgrade.');
   state.cash = Math.max(0, state.cash - cost);
   state.businesses[id].level++;
-  const message = `${item.name} reached level ${state.businesses[id].level}. Income doubled.`;
+  const message = `${item.name} reached level ${state.businesses[id].level}. Income increased by 25%.`;
   addEvent(state, message, 'upgrade');
   return success(message);
 }
@@ -198,11 +207,13 @@ export function buyUpgrade(state, id) {
   addEvent(state, `${item.name} unlocked.`, 'upgrade');
   return success(`${item.name} unlocked.`);
 }
-export function workValue(state) { return cap(Math.max(25 * totalMultiplier(state), incomePerSecond(state) * .3) * upgradeMultiplier(state, 'work')); }
+export function workValue(state) { return cap(25 * totalMultiplier(state) * upgradeMultiplier(state, 'work')); }
 export function work(state) {
+  if (state.dealCooldown > 1e-9) return failure('Your next deal is ready in a moment.');
   const amount = workValue(state);
   earn(state, amount);
   state.totalClicks++;
+  state.dealCooldown = DEAL_COOLDOWN;
   return { ok: true, message: 'Deal closed.', amount };
 }
 export function tradeStock(state, id, side, quantity) {
@@ -269,6 +280,7 @@ export function advance(state, seconds, rng = Math.random) {
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return { earned: 0, seconds: 0 };
   let remaining = Math.min(OFFLINE_LIMIT, seconds);
   const duration = remaining;
+  state.dealCooldown = Math.max(0, (state.dealCooldown || 0) - duration);
   let earned = 0;
   while (remaining > 1e-9) {
     const step = Math.min(remaining, 5 - state.tickAccumulator);
@@ -283,12 +295,14 @@ export function advance(state, seconds, rng = Math.random) {
   return { earned, seconds: duration };
 }
 
-export function prestigeGain(state) { return Math.floor(Math.sqrt(state.runEarned / PRESTIGE_THRESHOLD)); }
-export function dynastyGain(state) { return Math.floor(Math.sqrt(state.totalPrestigePoints / DYNASTY_THRESHOLD)); }
+export function prestigeGain(state) { return Math.min(MAX_PRESTIGE_GAIN, Math.floor(Math.log2(1 + state.runEarned / PRESTIGE_THRESHOLD))); }
+export function dynastyGain(state) { return Math.min(MAX_DYNASTY_GAIN, Math.floor(Math.log2(1 + state.totalPrestigePoints / DYNASTY_THRESHOLD))); }
+export function nextPrestigeTarget(state) { return prestigeGain(state) >= MAX_PRESTIGE_GAIN ? null : (2 ** (prestigeGain(state) + 1) - 1) * PRESTIGE_THRESHOLD; }
+export function nextDynastyTarget(state) { return dynastyGain(state) >= MAX_DYNASTY_GAIN ? null : (2 ** (dynastyGain(state) + 1) - 1) * DYNASTY_THRESHOLD; }
 
 function resetRun(state) {
   const fresh = createGame(state.lastSaved);
-  for (const key of ['cash', 'runEarned', 'businesses', 'properties', 'market', 'holdings', 'upgrades', 'tickAccumulator', 'marketTicks']) state[key] = fresh[key];
+  for (const key of ['cash', 'runEarned', 'businesses', 'properties', 'market', 'holdings', 'upgrades', 'tickAccumulator', 'marketTicks', 'dealCooldown']) state[key] = fresh[key];
 }
 
 export function prestige(state) {

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, hydrateGame, advance, incomePerSecond, businessIncome, businessCost, buyBusiness, buyProperty, propertyIncome, businessUpgradeCost, upgradeBusiness, buyUpgrade, work, tradeStock, netWorth, prestigeGain, prestige, dynastyGain, ascend, totalMultiplier, OFFLINE_LIMIT, STOCKS } from './engine.mjs';
+import { createGame, hydrateGame, advance, incomePerSecond, businessIncome, businessCost, buyBusiness, buyProperty, propertyIncome, businessUpgradeCost, upgradeBusiness, buyUpgrade, work, workValue, tradeStock, netWorth, prestigeGain, prestige, dynastyGain, ascend, totalMultiplier, nextPrestigeTarget, nextDynastyTarget, OFFLINE_LIMIT, STOCKS, BUSINESS_UPGRADE_MULTIPLIER, DEAL_COOLDOWN, MAX_PRESTIGE_GAIN, MAX_DYNASTY_GAIN } from './engine.mjs';
+import { simulateBalance } from './balance-sim.mjs';
 
 test('a new founder earns passive income immediately and can make active deals', () => {
   const game = createGame(1000);
@@ -15,7 +16,7 @@ test('a new founder earns passive income immediately and can make active deals',
   assert.equal(game.runEarned, 65);
 });
 
-test('bulk purchases equal sequential pricing and upgrades double all units', () => {
+test('bulk purchases equal sequential pricing and upgrades improve all units by 25%', () => {
   const bulk = createGame(), sequential = createGame();
   bulk.cash = sequential.cash = 1e6;
   const cost = businessCost(bulk, 'coffee', 10);
@@ -26,7 +27,7 @@ test('bulk purchases equal sequential pricing and upgrades double all units', ()
   const before = businessIncome(bulk, 'coffee'), upgradeCost = businessUpgradeCost(bulk, 'coffee');
   const cash = bulk.cash;
   assert.equal(upgradeBusiness(bulk, 'coffee').ok, true);
-  assert.equal(businessIncome(bulk, 'coffee'), before * 2);
+  assert.equal(businessIncome(bulk, 'coffee'), before * BUSINESS_UPGRADE_MULTIPLIER);
   assert.equal(bulk.cash, cash - upgradeCost);
 });
 
@@ -115,7 +116,7 @@ test('prestige resets investments and retains accumulated permanent progress', (
   assert.deepEqual(game.upgrades, []);
   assert.equal(game.prestigePoints, 2);
   assert.equal(game.totalPrestigePoints, 2);
-  assert.equal(incomePerSecond(game), 6);
+  assert.ok(Math.abs(incomePerSecond(game) - 4 * (1 + .2 * Math.log2(3))) < 1e-9);
 });
 
 test('dynasty ascension resets legacy but preserves dynasty and lifetime totals', () => {
@@ -129,8 +130,8 @@ test('dynasty ascension resets legacy but preserves dynasty and lifetime totals'
   assert.equal(game.prestigePoints, 0);
   assert.equal(game.totalPrestigePoints, 0);
   assert.equal(game.lifetimeEarned, 1e9);
-  assert.equal(totalMultiplier(game), 3);
-  assert.equal(incomePerSecond(game), 12);
+  assert.ok(Math.abs(totalMultiplier(game) - (1 + Math.log2(3))) < 1e-9);
+  assert.ok(Math.abs(incomePerSecond(game) - 4 * (1 + Math.log2(3))) < 1e-9);
   assert.equal(dynastyGain(game), 0);
 });
 
@@ -291,4 +292,168 @@ test('purchase-cycle momentum respects stock price caps', () => {
   }
   assert.equal(game.market.nova.buyCycle, null);
   assert.ok(Math.abs(game.market.nova.price - start) < 1e-9);
+});
+
+test('buying locations before or after upgrading has the same total cost and output', () => {
+  for (const id of ['coffee', 'store']) {
+    const upgradeFirst = createGame(1000), buyFirst = createGame(1000);
+    upgradeFirst.cash = buyFirst.cash = 1e9;
+    if (!upgradeFirst.businesses[id].owned) {
+      buyBusiness(upgradeFirst, id); buyBusiness(buyFirst, id);
+    }
+    const initialWorth = netWorth(upgradeFirst);
+    for (let level = 0; level < 3; level++) assert.equal(upgradeBusiness(upgradeFirst, id).ok, true);
+    assert.equal(buyBusiness(upgradeFirst, id, 10).ok, true);
+    assert.equal(buyBusiness(buyFirst, id, 10).ok, true);
+    for (let level = 0; level < 3; level++) assert.equal(upgradeBusiness(buyFirst, id).ok, true);
+    assert.deepEqual(upgradeFirst.businesses, buyFirst.businesses);
+    assert.ok(Math.abs(upgradeFirst.cash - buyFirst.cash) < 1e-6);
+    assert.equal(businessIncome(upgradeFirst, id), businessIncome(buyFirst, id));
+    assert.ok(Math.abs(netWorth(upgradeFirst) - initialWorth) < 1e-6, 'paid upgrades remain part of the asset book value');
+    assert.ok(Math.abs(netWorth(buyFirst) - initialWorth) < 1e-6);
+  }
+});
+
+test('bulk pricing includes inherited upgrades and equals repeated single purchases', () => {
+  const bulk = createGame(1000), singles = createGame(1000);
+  bulk.cash = singles.cash = 1e8;
+  for (let level = 0; level < 3; level++) {
+    upgradeBusiness(bulk, 'coffee'); upgradeBusiness(singles, 'coffee');
+  }
+  const base = createGame(1000);
+  const unupgradedCost = businessCost(base, 'coffee', 10);
+  const inheritedCost = 10 * 240 * 6 * (2 ** 3 - 1);
+  assert.ok(Math.abs(businessCost(bulk, 'coffee', 10) - unupgradedCost - inheritedCost) < 1e-8);
+  assert.equal(buyBusiness(bulk, 'coffee', 10).ok, true);
+  for (let location = 0; location < 10; location++) assert.equal(buyBusiness(singles, 'coffee').ok, true);
+  assert.ok(Math.abs(bulk.cash - singles.cash) < 1e-6);
+  assert.deepEqual(bulk.businesses, singles.businesses);
+  assert.equal(businessCost(bulk, 'coffee'), businessCost(singles, 'coffee'));
+});
+
+test('deal cooldown survives saving and cannot be bypassed by immediate repeated clicks', () => {
+  const game = createGame(1000);
+  assert.equal(work(game).ok, true);
+  assert.equal(game.dealCooldown, DEAL_COOLDOWN);
+  const afterFirstDeal = structuredClone(game);
+  for (let attempt = 0; attempt < 1000; attempt++) assert.equal(work(game).ok, false);
+  assert.deepEqual(game, afterFirstDeal);
+  advance(game, .4, () => .5);
+  const restored = hydrateGame(JSON.parse(JSON.stringify(game)), 2000);
+  assert.ok(Math.abs(restored.dealCooldown - .6) < 1e-9);
+  assert.equal(work(restored).ok, false);
+  advance(restored, .59, () => .5);
+  assert.equal(work(restored).ok, false);
+  advance(restored, .01, () => .5);
+  assert.equal(work(restored).ok, true);
+  assert.equal(restored.totalClicks, 2);
+  const oldSave = createGame(1000); delete oldSave.dealCooldown;
+  assert.equal(hydrateGame(oldSave, 2000).dealCooldown, 0);
+});
+
+test('high-frequency deal attempts cannot earn more than one deal per second', () => {
+  const regular = createGame(1000), spam = createGame(1000);
+  for (let second = 0; second < 20; second++) {
+    assert.equal(work(regular).ok, true);
+    advance(regular, 1, () => .5);
+  }
+  for (let frame = 0; frame < 2000; frame++) {
+    work(spam);
+    advance(spam, .01, () => .5);
+  }
+  assert.equal(spam.totalClicks, regular.totalClicks);
+  assert.equal(spam.totalClicks, 20);
+  assert.ok(Math.abs(spam.cash - regular.cash) < 1e-7);
+  assert.ok(Math.abs(spam.runEarned - regular.runEarned) < 1e-7);
+});
+
+test('deal rewards grow through deliberate upgrades rather than passive-income snowball', () => {
+  const game = createGame();
+  assert.equal(workValue(game), 25);
+  game.businesses.space = { owned: 1000, level: 50 };
+  assert.ok(incomePerSecond(game) > 1e10);
+  assert.equal(workValue(game), 25);
+  game.upgrades.push('hustle', 'network', 'global');
+  assert.equal(workValue(game), 300);
+  game.prestigePoints = 1;
+  assert.equal(workValue(game), 360);
+});
+
+test('existing large balances, assets, and points survive hydration while new reset awards are capped', () => {
+  const old = createGame(1000);
+  old.cash = 3.89e15;
+  old.runEarned = 22.9e15;
+  old.lifetimeEarned = 50e15;
+  old.businesses.coffee = { owned: 121, level: 26 };
+  old.businesses.space = { owned: 22, level: 17 };
+  old.properties.tower.owned = 9;
+  old.holdings.nova = { shares: 123456, averageCost: 130 };
+  old.prestigePoints = old.totalPrestigePoints = 166200;
+  old.dynastyPoints = 50000;
+  delete old.dealCooldown;
+  const restored = hydrateGame(JSON.parse(JSON.stringify(old)), 2000);
+  for (const field of ['cash', 'runEarned', 'lifetimeEarned', 'prestigePoints', 'totalPrestigePoints', 'dynastyPoints']) assert.equal(restored[field], old[field]);
+  assert.deepEqual(restored.businesses, old.businesses);
+  assert.deepEqual(restored.properties, old.properties);
+  assert.deepEqual(restored.holdings, old.holdings);
+  assert.equal(prestigeGain(restored), MAX_PRESTIGE_GAIN);
+  assert.equal(dynastyGain(restored), MAX_DYNASTY_GAIN);
+  const reborn = structuredClone(restored), ascended = structuredClone(restored);
+  assert.equal(prestige(reborn).gain, 5);
+  assert.equal(reborn.prestigePoints, old.prestigePoints + 5);
+  assert.equal(ascend(ascended).gain, 3);
+  assert.equal(ascended.dynastyPoints, old.dynastyPoints + 3);
+});
+
+test('prestige and dynasty targets match every award boundary and return null at their caps', () => {
+  const game = createGame();
+  assert.equal(nextPrestigeTarget(game), 1e6);
+  assert.equal(nextDynastyTarget(game), 25);
+  const prestigeThresholds = [1e6, 3e6, 7e6, 15e6, 31e6];
+  for (const [index, threshold] of prestigeThresholds.entries()) {
+    game.runEarned = threshold - 1;
+    assert.equal(prestigeGain(game), index);
+    assert.equal(nextPrestigeTarget(game), threshold);
+    game.runEarned = threshold;
+    assert.equal(prestigeGain(game), index + 1);
+    assert.equal(nextPrestigeTarget(game), prestigeThresholds[index + 1] ?? null);
+  }
+  const dynastyThresholds = [25, 75, 175];
+  for (const [index, threshold] of dynastyThresholds.entries()) {
+    game.totalPrestigePoints = threshold - 1;
+    assert.equal(dynastyGain(game), index);
+    assert.equal(nextDynastyTarget(game), threshold);
+    game.totalPrestigePoints = threshold;
+    assert.equal(dynastyGain(game), index + 1);
+    assert.equal(nextDynastyTarget(game), dynastyThresholds[index + 1] ?? null);
+  }
+  game.runEarned = 1e100; game.totalPrestigePoints = 1e12;
+  assert.equal(prestigeGain(game), 5);
+  assert.equal(dynastyGain(game), 3);
+  assert.equal(nextPrestigeTarget(game), null);
+  assert.equal(nextDynastyTarget(game), null);
+});
+
+test('legacy bonuses remain finite and have diminishing returns even for huge old point counts', () => {
+  const game = createGame();
+  game.prestigePoints = 1;
+  const first = totalMultiplier(game) - 1;
+  game.prestigePoints = 2;
+  const second = totalMultiplier(game) - (1 + first);
+  assert.ok(second > 0 && second < first);
+  game.prestigePoints = 1e12;
+  assert.ok(totalMultiplier(game) < 10);
+  game.dynastyPoints = 1e12;
+  assert.ok(Number.isFinite(totalMultiplier(game)));
+  assert.ok(totalMultiplier(game) < 400);
+  assert.ok(Number.isFinite(incomePerSecond(game)));
+});
+
+test('idealized active reinvestment reaches first prestige in a measured window without early runaway', () => {
+  const simulation = simulateBalance({ duration: 1800, clicksPerSecond: 1 });
+  assert.ok(simulation.firstEligibleAt >= 12 * 60, `first prestige was too early at ${simulation.firstEligibleAt}s`);
+  assert.ok(simulation.firstEligibleAt <= 25 * 60, `first prestige was too late at ${simulation.firstEligibleAt}s`);
+  const thirtyMinutes = simulation.snapshots.find(snapshot => snapshot.second === 1800);
+  assert.ok(thirtyMinutes.netWorth < 100e6, `30-minute net worth ran away to ${thirtyMinutes.netWorth}`);
+  assert.ok(thirtyMinutes.runEarned >= 1e6);
 });

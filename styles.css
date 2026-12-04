@@ -17,6 +17,8 @@ dialog{color:#dbe7d1;background:#1b241b;border:1px solid #49553e;border-radius:1
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
 /* Keep working controls and financial information comfortable to read. */
+.sidebar{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#45513c transparent}
+.legacy-bonus strong [data-live]{font:inherit;color:inherit}
 .stat-label,.button,.stock-name strong,.stock-price,.legend-row,.trade-row,.field-label,.nav a{font-size:.875rem}
 .page-title p,.hero p,.goal-card p,.asset-info>p,.legacy-main p,.legacy-side p,.upgrade-card p,.dialog-body{font-size:1rem}
 .section-top h2,.section-top h3,.operation-head h3{font-size:1rem}
