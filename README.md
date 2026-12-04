@@ -21,7 +21,7 @@ If the port is occupied, run `npm start -- --port 4174` and open the address pri
 - **Make deals** for immediate cash, then reinvest it to increase passive income.
 - **Businesses** generate steady cash. Buy more units and upgrade them to increase output.
 - **Property** adds rental income and diversifies your empire.
-- **Stocks** move with a simulated market. Select a company, choose a quantity, and buy or sell shares. Prices can fall as well as rise.
+- **Stocks** move with a simulated market. Buying starts a five-tick rally in that stock, followed by a two-tick pullback to its purchase price, then normal movement. Each tick lasts five seconds; buying again during a cycle does not extend it. Select a company, choose a quantity, and buy or sell shares. Prices can fall as well as rise.
 - **Prestige** resets a run in exchange for permanent income bonuses. Larger runs earn more prestige points.
 - **Dynasty** is the next prestige layer: trade prestige progress for a stronger permanent multiplier.
 

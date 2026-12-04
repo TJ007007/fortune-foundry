@@ -52,7 +52,7 @@ export function createGame(now = Date.now()) {
     elapsed: 0, tickAccumulator: 0, marketTicks: 0, lastSaved: goodNumber(now, Date.now()),
     businesses: Object.fromEntries(BUSINESSES.map(item => [item.id, { owned: item.id === 'coffee' ? 1 : 0, level: 1 }])),
     properties: Object.fromEntries(PROPERTIES.map(item => [item.id, { owned: 0 }])),
-    market: Object.fromEntries(STOCKS.map(item => [item.id, { price: item.basePrice, previousPrice: item.basePrice, history: Array.from({ length: 30 }, (_, i) => item.basePrice * (1 + Math.sin(i * .65 + item.basePrice) * .025)) }])),
+    market: Object.fromEntries(STOCKS.map(item => [item.id, { price: item.basePrice, previousPrice: item.basePrice, buyCycle: null, history: Array.from({ length: 30 }, (_, i) => item.basePrice * (1 + Math.sin(i * .65 + item.basePrice) * .025)) }])),
     holdings: Object.fromEntries(STOCKS.map(item => [item.id, { shares: 0, averageCost: 0 }])),
     prestigePoints: 0, totalPrestigePoints: 0, prestigeCount: 0, dynastyPoints: 0, dynastyCount: 0,
     upgrades: [], events: [],
@@ -81,8 +81,15 @@ export function hydrateGame(raw, now = Date.now()) {
     const clampPrice = value => Math.max(item.basePrice * .2, Math.min(item.basePrice * 5, goodNumber(value, item.basePrice)));
     state.market[item.id] = {
       price: clampPrice(saved.price), previousPrice: clampPrice(saved.previousPrice),
+      buyCycle: null,
       history: Array.isArray(saved.history) && saved.history.length ? saved.history.slice(-40).map(clampPrice) : state.market[item.id].history,
     };
+    const cycle = record(saved.buyCycle);
+    if (Number.isInteger(cycle.ticksRemaining) && cycle.ticksRemaining >= 1 && cycle.ticksRemaining <= 7
+      && typeof cycle.startPrice === 'number' && Number.isFinite(cycle.startPrice)
+      && cycle.startPrice >= item.basePrice * .2 && cycle.startPrice <= state.market[item.id].price) {
+      state.market[item.id].buyCycle = { ticksRemaining: cycle.ticksRemaining, startPrice: cycle.startPrice };
+    }
     const holding = record(record(source.holdings)[item.id]);
     state.holdings[item.id] = { shares: whole(holding.shares, 0, 1e12), averageCost: goodNumber(holding.averageCost) };
     if (!state.holdings[item.id].shares) state.holdings[item.id].averageCost = 0;
@@ -208,6 +215,9 @@ export function tradeStock(state, id, side, quantity) {
     holding.averageCost = (holding.averageCost * holding.shares + total) / (holding.shares + quantity);
     holding.shares += quantity;
     state.cash = Math.max(0, state.cash - total);
+    // One purchase starts a modest rally. Additional buys cannot extend it.
+    const market = state.market[id];
+    if (!market.buyCycle) market.buyCycle = { ticksRemaining: 7, startPrice: market.price };
   } else {
     if (holding.shares < quantity) return failure('You do not own enough shares.');
     const profit = Math.max(0, total - holding.averageCost * quantity);
@@ -227,9 +237,23 @@ function tickMarket(state, rng) {
   for (const item of STOCKS) {
     const market = state.market[item.id];
     const random = Math.min(1, goodNumber(rng(), .5, 1));
-    const reversion = (item.basePrice - market.price) / item.basePrice * .012;
     market.previousPrice = market.price;
-    market.price = Math.max(item.basePrice * .2, Math.min(item.basePrice * 5, market.price * (1 + (random * 2 - 1) * item.volatility + reversion)));
+    if (market.buyCycle) {
+      const cycle = market.buyCycle;
+      if (cycle.ticksRemaining > 2) {
+        // Five green ticks, with small variation suited to each stock's volatility.
+        market.price *= 1 + item.volatility * (.3 + random * .3);
+      } else {
+        // Unwind the rally in two equal percentage drops, then resume the market.
+        market.price = cycle.ticksRemaining === 1 ? cycle.startPrice : Math.sqrt(market.price * cycle.startPrice);
+      }
+      cycle.ticksRemaining--;
+      if (cycle.ticksRemaining === 0) market.buyCycle = null;
+    } else {
+      const reversion = (item.basePrice - market.price) / item.basePrice * .012;
+      market.price *= 1 + (random * 2 - 1) * item.volatility + reversion;
+    }
+    market.price = Math.max(item.basePrice * .2, Math.min(item.basePrice * 5, market.price));
     market.history.push(market.price);
     if (market.history.length > 40) market.history.shift();
   }
